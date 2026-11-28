@@ -365,28 +365,61 @@ async function fetchWithTimeout(u, ms){
   }
   return fetch(u, {credentials:"omit"});
 }
-async function fetchTextSmart(url){
-  var urls = proxyUrls(url), lastErr = null;
-  for(var i=0;i<urls.length;i++){
-    try{
-      var res = await fetchWithTimeout(urls[i], 12000);
-      if(!res.ok) throw new Error("HTTP " + res.status);
-      var buf = await res.arrayBuffer();           // ← 生バイト列で取得
-      if(!buf || buf.byteLength===0) throw new Error("empty");
-      var text = decodeBufferSmart(buf, res.headers.get("content-type")); // ← 判別してデコード
-      // allorigins の /get 経路は {"contents":"..."} の JSON で包んで
-      // 返すため、中身だけを取り出す（包みが無い／壊れている場合は失敗扱い）
-      if(urls[i].indexOf("allorigins.win/get?") >= 0){
-        try{
-          var wrapped = JSON.parse(text);
-          if(wrapped && typeof wrapped.contents === "string" && wrapped.contents) return wrapped.contents;
-        }catch(e){}
-        throw new Error("bad wrapped response");
-      }
-      return text;
-    }catch(e){ lastErr = e; }
+async function tryRoute(routeUrl, ms){
+  var res = await fetchWithTimeout(routeUrl, ms);
+  if(!res.ok) throw new Error("HTTP " + res.status);
+  var buf = await res.arrayBuffer();
+  if(!buf || buf.byteLength===0) throw new Error("empty");
+  var text = decodeBufferSmart(buf, res.headers.get("content-type"));
+  // allorigins の /get 経路は {"contents":"..."} の JSON で包んで返すため中身だけ取り出す
+  if(routeUrl.indexOf("allorigins.win/get?") >= 0){
+    var wrapped = null;
+    try{ wrapped = JSON.parse(text); }catch(e){}
+    if(wrapped && typeof wrapped.contents === "string" && wrapped.contents) return wrapped.contents;
+    throw new Error("bad wrapped response");
   }
-  throw lastErr || new Error("fetch failed");
+  return text;
+}
+/* 取得できた経路（プロキシ）をホストごとに覚えておく。次回はその経路を
+   最初に試すため、環境が変わっても2回目以降は速くなる。 */
+var routeMemory = {};
+try{ routeMemory = JSON.parse(localStorage.getItem("mv2ch.routes") || "{}") || {}; }catch(e){ routeMemory = {}; }
+function saveRouteMemory(){ try{ localStorage.setItem("mv2ch.routes", JSON.stringify(routeMemory)); }catch(e){} }
+async function fetchTextSmart(url){
+  var urls = proxyUrls(url);
+  var host = "";
+  try{ host = new URL(url).hostname; }catch(e){}
+  var firstIdx = 0;
+  if(host && typeof routeMemory[host] === "number" && routeMemory[host] < urls.length) firstIdx = routeMemory[host];
+  // 第1候補（前回成功した経路。無ければ直接取得）をまず試す
+  try{
+    var t = await tryRoute(urls[firstIdx], 9000);
+    if(host && routeMemory[host] !== firstIdx){ routeMemory[host] = firstIdx; saveRouteMemory(); }
+    return t;
+  }catch(e){ /* 第1候補がダメなら残りを競争させる */ }
+  // 残りの経路は「順番に1つずつ」ではなく同時に競争させ、最初に成功した
+  // ものを採用する。応答しない経路のタイムアウトを1つずつ待つ方式だと、
+  // 経路がハングしやすい環境（iPhoneのSafari等）では1フィードの取得に
+  // 数十秒〜1分以上かかってしまうため。
+  var rest = [];
+  for(var i=0;i<urls.length;i++){ if(i!==firstIdx) rest.push(i); }
+  var result = await new Promise(function(resolve){
+    var pending = rest.length, settled = false;
+    if(!pending) resolve(null);
+    rest.forEach(function(idx){
+      tryRoute(urls[idx], 12000).then(function(txt){
+        if(!settled){ settled = true; resolve({idx:idx, text:txt}); }
+      }).catch(function(){
+        pending--;
+        if(pending===0 && !settled) resolve(null);
+      });
+    });
+  });
+  if(result){
+    if(host && routeMemory[host] !== result.idx){ routeMemory[host] = result.idx; saveRouteMemory(); }
+    return result.text;
+  }
+  throw new Error("fetch failed");
 }
 
 /* ============================================================
