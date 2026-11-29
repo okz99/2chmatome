@@ -623,6 +623,9 @@ function isRead(t){
 function saveReadSet(){
   try{ localStorage.setItem(READ_KEY, JSON.stringify(Object.keys(readSet))); }
   catch(e){ showStorageWarning(); }
+  // IndexedDB にも同じ内容を複製保存する（iPhoneのSafariでは
+  // localStorage だけだと消えてしまう環境があるため、二重化する）。
+  idbPut(READ_KEY, Object.keys(readSet));
 }
 function markRead(t){
   var k = readKey(t);
@@ -632,6 +635,64 @@ function markRead(t){
   if(keys.length > READ_LIMIT){ keys.slice(0, keys.length - READ_LIMIT).forEach(function(x){ delete readSet[x]; }); }
   saveReadSet();
 }
+/* ---- 既読の IndexedDB 複製 ----
+   localStorage は iPhone の Safari の環境（プライベートブラウズ、
+   他アプリ内ブラウザ、ストレージ整理など）によっては保持されず、
+   「再読み込みしたら既読が全部消えている」ことがある。IndexedDB は
+   比較的消えにくいので、既読を両方に保存し、起動時に IndexedDB 側に
+   しか無い分を読み戻して合体させる。 */
+function idbOpen(){
+  return new Promise(function(resolve){
+    try{
+      if(!("indexedDB" in window) || !window.indexedDB){ resolve(null); return; }
+      var req = window.indexedDB.open("mv2ch-store", 1);
+      req.onupgradeneeded = function(){
+        try{ req.result.createObjectStore("kv"); }catch(e){}
+      };
+      req.onsuccess = function(){ resolve(req.result); };
+      req.onerror = function(){ resolve(null); };
+      req.onblocked = function(){ resolve(null); };
+    }catch(e){ resolve(null); }
+  });
+}
+function idbPut(key, value){
+  idbOpen().then(function(db){
+    if(!db) return;
+    try{
+      var tx = db.transaction("kv", "readwrite");
+      tx.objectStore("kv").put(value, key);
+      tx.oncomplete = function(){ try{ db.close(); }catch(e){} };
+      tx.onerror = function(){ try{ db.close(); }catch(e){} };
+    }catch(e){ try{ db.close(); }catch(e2){} }
+  });
+}
+function idbGet(key){
+  return idbOpen().then(function(db){
+    if(!db) return null;
+    return new Promise(function(resolve){
+      try{
+        var tx = db.transaction("kv", "readonly");
+        var rq = tx.objectStore("kv").get(key);
+        rq.onsuccess = function(){ try{ db.close(); }catch(e){} resolve(rq.result || null); };
+        rq.onerror = function(){ try{ db.close(); }catch(e){} resolve(null); };
+      }catch(e){ try{ db.close(); }catch(e2){} resolve(null); }
+    });
+  });
+}
+/* ブラウザに「このサイトのデータを消さないで」と頼む（対応環境のみ） */
+try{
+  if(navigator.storage && navigator.storage.persist) navigator.storage.persist();
+}catch(e){}
+/* 起動時：IndexedDB 側にだけ残っている既読を読み戻して合体させる */
+idbGet(READ_KEY).then(function(arr){
+  if(!Array.isArray(arr) || !arr.length) return;
+  var added = 0;
+  arr.forEach(function(u){ if(u && !readSet[String(u)]){ readSet[String(u)] = 1; added++; } });
+  if(added){
+    try{ localStorage.setItem(READ_KEY, JSON.stringify(Object.keys(readSet))); }catch(e){}
+    if(typeof state !== "undefined" && state && state.view === "list") renderList();
+  }
+});
 
 function esc(s){
   return String(s==null?"":s).replace(/[&<>"']/g, function(c){
