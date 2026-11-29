@@ -258,7 +258,7 @@ footer{font-size:12px;color:var(--ink2);margin-top:26px;line-height:1.7}
       <button class="btn" id="btnPrev" type="button">← 前のスレッド</button>
       <button class="btn" id="btnNext" type="button">次のスレッド →</button>
     </div>
-    <p class="swipe-hint">← → スワイプで前／次のスレッドへ移動できます</p>
+    <p class="swipe-hint">右スワイプで一覧に戻れます。本文の下半分をタップすると少し進みます</p>
   </main>
 
   <footer>
@@ -1845,6 +1845,30 @@ document.addEventListener("keydown", function(e){
   if(e.key==="ArrowRight") moveThread(1);
   if(e.key==="ArrowLeft") moveThread(-1);
   if(e.key==="Escape") closeReader();
+});
+/* リーダー画面の下半分をタップしたら、0.7画面分だけ下へスクロールする。
+   リンク・ボタン・下部バーへのタップでは動かさない。スワイプや通常の
+   スクロールの直後に発生するクリックでも動かさないよう、指の移動量が
+   大きかったタッチの直後500msは無視する。 */
+var tapScrollTouch = null, tapScrollMovedAt = 0;
+document.addEventListener("touchstart", function(e){
+  if(e.touches.length===1) tapScrollTouch = {x:e.touches[0].clientX, y:e.touches[0].clientY};
+}, {passive:true});
+document.addEventListener("touchend", function(e){
+  if(!tapScrollTouch) return;
+  var tdx = e.changedTouches[0].clientX - tapScrollTouch.x;
+  var tdy = e.changedTouches[0].clientY - tapScrollTouch.y;
+  if(Math.abs(tdx) > 12 || Math.abs(tdy) > 12) tapScrollMovedAt = Date.now();
+  tapScrollTouch = null;
+}, {passive:true});
+document.addEventListener("click", function(e){
+  if(state.view!=="reader") return;
+  if(!$("managePanel").hidden) return;
+  if(Date.now() - tapScrollMovedAt < 500) return;
+  if(e.clientY < window.innerHeight / 2) return;
+  var el = e.target;
+  if(el && el.closest && (el.closest("a") || el.closest("button") || el.closest("input") || el.closest("select") || el.closest("textarea") || el.closest(".autobar"))) return;
+  window.scrollBy({top: Math.round(window.innerHeight * 0.7), behavior:"smooth"});
 });
 
 /* ============================================================
