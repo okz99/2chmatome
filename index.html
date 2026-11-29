@@ -104,6 +104,10 @@ a{color:var(--link)}
 .thread{display:block;width:100%;text-align:left;background:var(--surface);border:1px solid var(--line);
   border-radius:var(--radius);padding:11px 13px;margin:0 0 8px;box-shadow:var(--shadow)}
 .thread:active{background:var(--surface2)}
+.thread-wrap{position:relative;overflow:hidden;border-radius:var(--radius);margin:0 0 8px}
+.thread-wrap .thread{margin:0;position:relative;z-index:1;transition:transform .18s ease}
+.thread-wrap .thread-del{position:absolute;top:0;right:0;bottom:0;width:84px;background:#d92b2b;color:#fff;border:none;font-size:15px;font-weight:700;z-index:0;padding:0}
+.thread-wrap .thread-del:active{background:#b02121}
 .thread .tt{font-size:15.5px;font-weight:600;line-height:1.5;color:var(--ink);display:block;overflow-wrap:anywhere;word-break:break-word}
 .thread .tm{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:12px;color:var(--ink2);margin-top:4px}
 .thread .cat{color:var(--accent);font-weight:700}
@@ -688,6 +692,85 @@ function threadTime(t){
   var v = Date.parse(t && t.d ? t.d : "");
   return isNaN(v) ? -Infinity : v;   // 日時を解釈できない記事は最後に回す
 }
+/* ============================================================
+   一覧の行スワイプ削除（iPhoneメール風）
+   行を左へスワイプすると右端に「削除」が出る。さらにもう一段
+   左へ大きくスワイプすると、そのまま完全に削除される。
+   画面全体の左右スワイプで切り替える操作は廃止した。
+   ============================================================ */
+var openRowWrap = null;
+var lastRowSwipeAt = 0;
+var lastRowSwipeMoved = false;
+function closeOpenRow(){
+  if(!openRowWrap) return;
+  var th = openRowWrap.querySelector(".thread");
+  if(th) th.style.transform = "";
+  openRowWrap = null;
+}
+function deleteThread(siteId, idx){
+  var s = findSite(siteId);
+  if(!s || !s.threads[idx]) return;
+  var t = s.threads[idx];
+  s.threads.splice(idx, 1);
+  openRowWrap = null;
+  saveSiteState();
+  renderList();
+  toast("削除しました：" + (t.t.length > 24 ? t.t.slice(0, 24) + "…" : t.t));
+}
+function attachRowSwipe(wrap){
+  var fg = wrap.querySelector(".thread");
+  if(!fg) return;
+  var startX = 0, startY = 0, baseOff = 0, curOff = 0, dirLock = null, tracking = false;
+  var DEL_W = 84;
+  wrap.addEventListener("touchstart", function(e){
+    if(e.touches.length !== 1) return;
+    if(e.target && e.target.closest && e.target.closest(".thread-del")) return;
+    if(openRowWrap && openRowWrap !== wrap) closeOpenRow();
+    startX = e.touches[0].clientX; startY = e.touches[0].clientY;
+    baseOff = (openRowWrap === wrap) ? -DEL_W : 0;
+    curOff = baseOff; dirLock = null; tracking = true;
+    fg.style.transition = "none";
+  }, {passive:true});
+  wrap.addEventListener("touchmove", function(e){
+    if(!tracking || e.touches.length !== 1) return;
+    var dx = e.touches[0].clientX - startX;
+    var dy = e.touches[0].clientY - startY;
+    if(!dirLock){
+      if(Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      dirLock = (Math.abs(dx) > Math.abs(dy) * 1.2) ? "h" : "v";
+      if(dirLock === "v"){ tracking = false; fg.style.transition = ""; return; }
+    }
+    if(dirLock === "h"){
+      if(e.cancelable) e.preventDefault();
+      curOff = baseOff + dx;
+      if(curOff > 0) curOff = 0;
+      if(curOff < -wrap.offsetWidth) curOff = -wrap.offsetWidth;
+      fg.style.transform = "translateX(" + curOff + "px)";
+    }
+  }, {passive:false});
+  function finish(){
+    if(!tracking) return;
+    tracking = false;
+    fg.style.transition = "";
+    if(dirLock !== "h"){ fg.style.transform = baseOff ? "translateX(" + baseOff + "px)" : ""; return; }
+    lastRowSwipeAt = Date.now();
+    lastRowSwipeMoved = true;
+    if(curOff <= -wrap.offsetWidth * 0.55){
+      // 一段目の「削除」表示を通り越して大きくスワイプ → そのまま削除
+      deleteThread(wrap.getAttribute("data-site"), parseInt(wrap.getAttribute("data-idx"), 10));
+      return;
+    }
+    if(curOff < -DEL_W * 0.5){
+      fg.style.transform = "translateX(" + (-DEL_W) + "px)";
+      openRowWrap = wrap;
+    } else {
+      fg.style.transform = "";
+      if(openRowWrap === wrap) openRowWrap = null;
+    }
+  }
+  wrap.addEventListener("touchend", finish, {passive:true});
+  wrap.addEventListener("touchcancel", finish, {passive:true});
+}
 function renderList(){
   renderChips();
   var showSites = state.filter==="all" ? enabledSites() : (findSite(state.filter) && findSite(state.filter).enabled ? [findSite(state.filter)] : []);
@@ -707,12 +790,12 @@ function renderList(){
     }
     entries.forEach(function(e){
       var idx = e.s.threads.indexOf(e.t);
-      html += '<button type="button" class="thread'+(isRead(e.t)?" read":"")+'" data-site="'+e.s.id+'" data-idx="'+idx+'">'
+      html += '<div class="thread-wrap" data-site="'+e.s.id+'" data-idx="'+idx+'"><button type="button" class="thread-del">削除</button><button type="button" class="thread'+(isRead(e.t)?" read":"")+'" data-site="'+e.s.id+'" data-idx="'+idx+'">'
         + '<span class="tt">'+esc(e.t.t)+'</span>'
         + '<span class="tm"><span>'+esc(fmtDate(e.t.d))+'</span>'
         + (e.t.c ? '<span class="cat">'+esc(e.t.c)+'</span>' : '')
         + '<span>'+esc(e.s.name)+'</span>'
-        + '</span></button>';
+        + '</span></button></div>';
       shown++;
     });
   } else {
@@ -727,11 +810,11 @@ function renderList(){
       }
       list.forEach(function(t){
         var idx = s.threads.indexOf(t);
-        html += '<button type="button" class="thread'+(isRead(t)?" read":"")+'" data-site="'+s.id+'" data-idx="'+idx+'">'
+        html += '<div class="thread-wrap" data-site="'+s.id+'" data-idx="'+idx+'"><button type="button" class="thread-del">削除</button><button type="button" class="thread'+(isRead(t)?" read":"")+'" data-site="'+s.id+'" data-idx="'+idx+'">'
           + '<span class="tt">'+esc(t.t)+'</span>'
           + '<span class="tm"><span>'+esc(fmtDate(t.d))+'</span>'
           + (t.c ? '<span class="cat">'+esc(t.c)+'</span>' : '')
-          + '</span></button>';
+          + '</span></button></div>';
         shown++;
       });
     });
@@ -741,7 +824,22 @@ function renderList(){
   var btns = $("threadArea").querySelectorAll(".thread");
   for(var i=0;i<btns.length;i++){
     btns[i].addEventListener("click", function(){
+      // 行スワイプ直後のクリック（指を離した勢いで発生するもの）は無視する
+      if(lastRowSwipeMoved && Date.now() - lastRowSwipeAt < 400) return;
+      // 削除ボタンが出ている行のタップは、開かずに閉じるだけ
+      var wrap = this.closest ? this.closest(".thread-wrap") : null;
+      if(wrap && wrap === openRowWrap){ closeOpenRow(); return; }
       openThread(this.getAttribute("data-site"), parseInt(this.getAttribute("data-idx"),10));
+    });
+  }
+  var wraps = $("threadArea").querySelectorAll(".thread-wrap");
+  for(var j=0;j<wraps.length;j++) attachRowSwipe(wraps[j]);
+  var dels = $("threadArea").querySelectorAll(".thread-del");
+  for(var k=0;k<dels.length;k++){
+    dels[k].addEventListener("click", function(){
+      var wrap = this.closest ? this.closest(".thread-wrap") : null;
+      if(!wrap) return;
+      deleteThread(wrap.getAttribute("data-site"), parseInt(wrap.getAttribute("data-idx"),10));
     });
   }
   $("statusLine").innerHTML = "登録 <b>"+sites.length+"サイト</b>（有効 "+enabledSites().length+"）／ 表示中 <b>"+shown+"件</b>"
@@ -1679,16 +1777,6 @@ document.addEventListener("touchend", function(e){
     // 左スワイプでは何もしない。旧仕様の「左右スワイプで前／次の
     // スレッドへ移動」は廃止（前／次ボタンと矢印キーは従来どおり使える）。
     if(dx > 0) closeReader();
-  } else {
-    var order = ["all"].concat(sites.map(function(s){ return s.id; }));
-    var pos = order.indexOf(state.filter);
-    var np = pos + (dx < 0 ? 1 : -1);
-    if(np < 0 || np >= order.length) return;
-    state.filter = order[np];
-    renderList();
-    window.scrollTo(0,0);
-    var s = findSite(state.filter);
-    toast(state.filter==="all" ? "すべてのサイト" : (s ? s.name : ""));
   }
 }, {passive:true});
 document.addEventListener("keydown", function(e){
