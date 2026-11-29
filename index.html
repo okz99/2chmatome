@@ -1675,7 +1675,10 @@ document.addEventListener("touchend", function(e){
   if(Math.abs(dx) < 64 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
   if(!$("managePanel").hidden) return;
   if(state.view==="reader"){
-    moveThread(dx < 0 ? 1 : -1);
+    // スワイプ仕様（2026-11-29変更）：左スワイプで一覧に戻る。
+    // 右スワイプでは何もしない。旧仕様の「左右スワイプで前／次の
+    // スレッドへ移動」は廃止（前／次ボタンと矢印キーは従来どおり使える）。
+    if(dx < 0) closeReader();
   } else {
     var order = ["all"].concat(sites.map(function(s){ return s.id; }));
     var pos = order.indexOf(state.filter);
