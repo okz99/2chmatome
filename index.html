@@ -258,7 +258,7 @@ footer{font-size:12px;color:var(--ink2);margin-top:26px;line-height:1.7}
       <button class="btn" id="btnPrev" type="button">← 前のスレッド</button>
       <button class="btn" id="btnNext" type="button">次のスレッド →</button>
     </div>
-    <p class="swipe-hint">右スワイプで一覧に戻れます。本文の下半分をタップすると少し進みます</p>
+    <p class="swipe-hint">スワイプで前／次のスレッドへ移動できます。本文の下半分をタップすると少し進みます</p>
   </main>
 
   <footer>
@@ -1834,10 +1834,9 @@ document.addEventListener("touchend", function(e){
   if(Math.abs(dx) < 64 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
   if(!$("managePanel").hidden) return;
   if(state.view==="reader"){
-    // スワイプ仕様（2026-11-29変更）：右スワイプで一覧に戻る。
-    // 左スワイプでは何もしない。旧仕様の「左右スワイプで前／次の
-    // スレッドへ移動」は廃止（前／次ボタンと矢印キーは従来どおり使える）。
-    if(dx > 0) closeReader();
+    // スワイプ仕様（2026-11-30変更）：右スワイプで前のスレッドへ戻り、
+    // 左スワイプで次のスレッドへ進む。一覧へは「← 一覧に戻る」ボタンで戻る。
+    moveThread(dx < 0 ? 1 : -1);
   }
 }, {passive:true});
 document.addEventListener("keydown", function(e){
