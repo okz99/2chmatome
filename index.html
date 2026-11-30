@@ -106,6 +106,8 @@ a{color:var(--link)}
 .thread:active{background:var(--surface2)}
 #readerBody a{-webkit-touch-callout:none}
 #readerBody a.lp-ready{background:#ffcf4d;border-radius:3px}
+.open-link-btn{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom, 0px) + 84px);z-index:80;background:var(--accent);color:#fff;border:none;padding:13px 26px;border-radius:999px;font-size:16px;font-weight:700;box-shadow:0 6px 20px rgba(0,0,0,.35)}
+.open-link-btn:active{filter:brightness(1.15)}
 .thread-wrap{position:relative;overflow:hidden;border-radius:var(--radius);margin:0 0 8px}
 .thread-wrap .thread{margin:0;position:relative;z-index:1;transition:transform .18s ease}
 .thread-wrap .thread-del{position:absolute;top:0;right:0;bottom:0;width:84px;background:#d92b2b;color:#fff;border:none;font-size:15px;font-weight:700;z-index:0;padding:0}
@@ -269,6 +271,7 @@ footer{font-size:12px;color:var(--ink2);margin-top:26px;line-height:1.7}
 </div>
 
 <!-- ===== autoscroll bar ===== -->
+<button id="btnOpenLink" class="open-link-btn" type="button" hidden>リンクを開く ↗</button>
 <div class="autobar" id="autobar">
   <div class="in">
     <button class="play" id="btnAuto" type="button" aria-label="自動スクロール" title="自動スクロール">▶</button>
@@ -1873,32 +1876,41 @@ document.addEventListener("click", function(e){
 });
 /* 本文中のリンクは「長押し」でのみ開くようにする。
    スクロール目的のタップで誤ってリンクを開いてしまうのを防ぐため、
-   通常のタップ（クリック）は無効化し、約0.55秒押さえ続けると色が
-   変わって「開く準備完了」になり、そのまま指を離すと開く。
-   指が10px以上動いたらスクロール／スワイプとみなして取り消す。
-   実際の遷移は指を離した直後の click（ユーザー操作として扱われ、
-   ポップアップブロックに掛からない）で行う。 */
-var lpTimer = null, lpStart = null, lpAnchor = null, lpReady = false;
+   通常のタップ（クリック）は無効化する。約0.55秒押さえ続けると
+   リンクがハイライトされ、画面下に「リンクを開く」ボタンが出る。
+   そのボタンをタップしたときだけリンクを開く（ボタン経由なら
+   iPhoneのSafariでも確実に開ける）。指が10px以上動いたら
+   スクロール／スワイプとみなして取り消す。ボタンは、別の場所を
+   触る／スクロールする／6秒経つと消える。 */
+var lpTimer = null, lpStart = null, lpAnchor = null, lpUrl = "";
+var lpHideTimer = null;
 var readerBodyEl = $("readerBody");
-function lpClearVisual(){
+var btnOpenLink = $("btnOpenLink");
+function lpHideButton(){
+  btnOpenLink.hidden = true;
+  if(lpHideTimer){ clearTimeout(lpHideTimer); lpHideTimer = null; }
   if(lpAnchor) lpAnchor.classList.remove("lp-ready");
+  lpAnchor = null; lpUrl = "";
 }
 function lpReset(){
   if(lpTimer){ clearTimeout(lpTimer); lpTimer = null; }
-  lpClearVisual();
-  lpStart = null; lpAnchor = null;
+  lpStart = null;
 }
 readerBodyEl.addEventListener("pointerdown", function(e){
   var a = (e.target && e.target.closest) ? e.target.closest("a") : null;
   lpReset();
-  lpReady = false;
   if(!a || !a.getAttribute("href")) return;
   lpStart = {x:e.clientX, y:e.clientY};
-  lpAnchor = a;
+  var target = a;
   lpTimer = setTimeout(function(){
     lpTimer = null;
-    lpReady = true;
-    if(lpAnchor) lpAnchor.classList.add("lp-ready");
+    if(lpAnchor && lpAnchor !== target) lpAnchor.classList.remove("lp-ready");
+    lpAnchor = target;
+    lpUrl = target.href;
+    target.classList.add("lp-ready");
+    btnOpenLink.hidden = false;
+    if(lpHideTimer) clearTimeout(lpHideTimer);
+    lpHideTimer = setTimeout(lpHideButton, 6000);
   }, 550);
 });
 readerBodyEl.addEventListener("pointermove", function(e){
@@ -1906,30 +1918,27 @@ readerBodyEl.addEventListener("pointermove", function(e){
   if(Math.abs(e.clientX - lpStart.x) > 10 || Math.abs(e.clientY - lpStart.y) > 10) lpReset();
 });
 readerBodyEl.addEventListener("pointerup", function(){
-  var wasReady = lpReady;
-  if(lpTimer){ clearTimeout(lpTimer); lpTimer = null; }
-  lpStart = null;
-  if(wasReady){
-    // この直後に来る click で開く。タップスクロール側は誤作動防止のため止める。
-    tapScrollMovedAt = Date.now();
-    setTimeout(function(){ lpReady = false; lpClearVisual(); lpAnchor = null; }, 400);
-  } else {
-    lpClearVisual();
-    lpAnchor = null;
-  }
+  lpReset();
+  // 長押し直後の click がタップスクロールとして働かないようにする
+  if(!btnOpenLink.hidden) tapScrollMovedAt = Date.now();
 });
-readerBodyEl.addEventListener("pointercancel", function(){ lpReady = false; lpReset(); });
+readerBodyEl.addEventListener("pointercancel", lpReset);
 readerBodyEl.addEventListener("click", function(e){
   var a = (e.target && e.target.closest) ? e.target.closest("a") : null;
-  if(!a) return;
-  e.preventDefault();
-  if(lpReady && lpAnchor === a){
-    lpReady = false;
-    lpClearVisual();
-    lpAnchor = null;
-    window.open(a.href, "_blank", "noopener");
-  }
+  if(a) e.preventDefault();
 }, true);
+btnOpenLink.addEventListener("click", function(){
+  var u = lpUrl;
+  lpHideButton();
+  if(u) window.open(u, "_blank", "noopener");
+});
+document.addEventListener("pointerdown", function(e){
+  if(btnOpenLink.hidden) return;
+  if(e.target === btnOpenLink) return;
+  if(lpAnchor && e.target && e.target.closest && e.target.closest("a") === lpAnchor) return;
+  lpHideButton();
+}, true);
+window.addEventListener("scroll", function(){ if(!btnOpenLink.hidden) lpHideButton(); }, {passive:true});
 
 /* ============================================================
    サイト追加
