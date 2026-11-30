@@ -104,6 +104,8 @@ a{color:var(--link)}
 .thread{display:block;width:100%;text-align:left;background:var(--surface);border:1px solid var(--line);
   border-radius:var(--radius);padding:11px 13px;margin:0 0 8px;box-shadow:var(--shadow)}
 .thread:active{background:var(--surface2)}
+#readerBody a{-webkit-touch-callout:none}
+#readerBody a.lp-ready{background:#ffcf4d;border-radius:3px}
 .thread-wrap{position:relative;overflow:hidden;border-radius:var(--radius);margin:0 0 8px}
 .thread-wrap .thread{margin:0;position:relative;z-index:1;transition:transform .18s ease}
 .thread-wrap .thread-del{position:absolute;top:0;right:0;bottom:0;width:84px;background:#d92b2b;color:#fff;border:none;font-size:15px;font-weight:700;z-index:0;padding:0}
@@ -1869,6 +1871,65 @@ document.addEventListener("click", function(e){
   if(el && el.closest && (el.closest("a") || el.closest("button") || el.closest("input") || el.closest("select") || el.closest("textarea") || el.closest(".autobar"))) return;
   window.scrollBy({top: Math.round(window.innerHeight * 0.7), behavior:"smooth"});
 });
+/* 本文中のリンクは「長押し」でのみ開くようにする。
+   スクロール目的のタップで誤ってリンクを開いてしまうのを防ぐため、
+   通常のタップ（クリック）は無効化し、約0.55秒押さえ続けると色が
+   変わって「開く準備完了」になり、そのまま指を離すと開く。
+   指が10px以上動いたらスクロール／スワイプとみなして取り消す。
+   実際の遷移は指を離した直後の click（ユーザー操作として扱われ、
+   ポップアップブロックに掛からない）で行う。 */
+var lpTimer = null, lpStart = null, lpAnchor = null, lpReady = false;
+var readerBodyEl = $("readerBody");
+function lpClearVisual(){
+  if(lpAnchor) lpAnchor.classList.remove("lp-ready");
+}
+function lpReset(){
+  if(lpTimer){ clearTimeout(lpTimer); lpTimer = null; }
+  lpClearVisual();
+  lpStart = null; lpAnchor = null;
+}
+readerBodyEl.addEventListener("pointerdown", function(e){
+  var a = (e.target && e.target.closest) ? e.target.closest("a") : null;
+  lpReset();
+  lpReady = false;
+  if(!a || !a.getAttribute("href")) return;
+  lpStart = {x:e.clientX, y:e.clientY};
+  lpAnchor = a;
+  lpTimer = setTimeout(function(){
+    lpTimer = null;
+    lpReady = true;
+    if(lpAnchor) lpAnchor.classList.add("lp-ready");
+  }, 550);
+});
+readerBodyEl.addEventListener("pointermove", function(e){
+  if(!lpStart) return;
+  if(Math.abs(e.clientX - lpStart.x) > 10 || Math.abs(e.clientY - lpStart.y) > 10) lpReset();
+});
+readerBodyEl.addEventListener("pointerup", function(){
+  var wasReady = lpReady;
+  if(lpTimer){ clearTimeout(lpTimer); lpTimer = null; }
+  lpStart = null;
+  if(wasReady){
+    // この直後に来る click で開く。タップスクロール側は誤作動防止のため止める。
+    tapScrollMovedAt = Date.now();
+    setTimeout(function(){ lpReady = false; lpClearVisual(); lpAnchor = null; }, 400);
+  } else {
+    lpClearVisual();
+    lpAnchor = null;
+  }
+});
+readerBodyEl.addEventListener("pointercancel", function(){ lpReady = false; lpReset(); });
+readerBodyEl.addEventListener("click", function(e){
+  var a = (e.target && e.target.closest) ? e.target.closest("a") : null;
+  if(!a) return;
+  e.preventDefault();
+  if(lpReady && lpAnchor === a){
+    lpReady = false;
+    lpClearVisual();
+    lpAnchor = null;
+    window.open(a.href, "_blank", "noopener");
+  }
+}, true);
 
 /* ============================================================
    サイト追加
