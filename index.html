@@ -1053,9 +1053,36 @@ function htmlToSegments(raw){
   while(lines.length && lines[lines.length-1] === "") lines.pop();
   return {text: lines.join("\n"), imgs: imgs};
 }
+// フィードをJSON化サービス（rss2json）経由で取得する。
+// GitHub Pages（https）では直接取得が混合コンテンツ／CORSで弾かれ、
+// 残る中継サーバー（allorigins等）は遅く不安定なため、フィード取得だけ
+// 専用サービスを先に試す。JSONなので本文HTML（content）もそのまま使え、
+// parseRss と同じ形のスレッド一覧を返す。失敗（回数制限・未対応フィード
+// 等）のときは null を返し、呼び出し側が従来の fetchTextSmart 経路に
+// フォールバックする。
+async function fetchFeedViaJson(rssUrl){
+  try{
+    var api = "https://api.rss2json.com/v1/api.json?count=20&rss_url=" + encodeURIComponent(rssUrl);
+    var res = await fetchWithTimeout(api, 12000);
+    if(!res.ok) return null;
+    var j = await res.json();
+    if(!j || j.status !== "ok" || !j.items || !j.items.length) return null;
+    var out = [];
+    for(var i=0;i<j.items.length && out.length<20;i++){
+      var it = j.items[i];
+      if(!it || !it.title || !it.link) continue;
+      var seg = htmlToSegments(it.content || it.description || "");
+      out.push({t:it.title, u:it.link, d:it.pubDate || "", c:(it.categories||[]).join("、"), b:seg.text, i:seg.imgs, _rss:true});
+    }
+    return out.length ? out : null;
+  }catch(e){ return null; }
+}
 async function refreshSite(s){
-  var text = await fetchTextSmart(s.rss);
-  var threads = parseRss(text);
+  var threads = await fetchFeedViaJson(s.rss);
+  if(!threads){
+    var text = await fetchTextSmart(s.rss);
+    threads = parseRss(text);
+  }
   if(!threads.length) throw new Error("no items");
   // RSSの本文は抜粋（先頭部分だけ）のことがある。既存スレッドの方が
   // 長い本文を持っている場合はそちらを保持し、抜粋で上書きしない。
@@ -1103,7 +1130,7 @@ async function refreshAll(){
     }
   }
   var workers = [];
-  for(var w=0; w<4; w++) workers.push(worker());
+  for(var w=0; w<8; w++) workers.push(worker());
   await Promise.all(workers);
   btn.disabled = false; btn.textContent = "↻ 最新を取得";
   saveSiteState();
